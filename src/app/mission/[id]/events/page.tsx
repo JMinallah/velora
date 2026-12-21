@@ -5,11 +5,14 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import type { Event, Message } from "@/types";
 import { OriginBadge } from "@/components/OriginBadge";
+import { summarizeEvent } from "@/lib/format-event";
 
 const EVENT_TYPES = [
   "all",
   "mission-created",
   "mission-updated",
+  "mission-deleted",
+  "mission-accepted",
   "task-created",
   "task-updated",
   "task-deleted",
@@ -23,9 +26,11 @@ const EVENT_TYPES = [
   "reminder-cancelled",
   "risk-updated",
   "replan-generated",
+  "replan-accepted",
   "action-proposed",
   "action-rejected",
   "change-undone",
+  "change-undo-skipped",
 ] as const;
 
 const EVENT_ACTORS = ["all", "user", "agent", "system"] as const;
@@ -109,13 +114,13 @@ export default function MissionEventsPage() {
       .filter((event) => (actorFilter === "all" ? true : event.actor === actorFilter))
       .filter((event) => {
         if (!query) return true;
-        const haystack = `${event.type} ${event.actor} ${JSON.stringify(event.payload)}`.toLowerCase();
+        const haystack = `${event.type} ${event.actor} ${summarizeEvent(event)} ${JSON.stringify(event.payload)}`.toLowerCase();
         return haystack.includes(query);
       });
   }, [actorFilter, events, search, typeFilter]);
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto w-full max-w-4xl space-y-6">
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-sm uppercase tracking-wide text-muted-foreground">Mission events</p>
@@ -130,15 +135,26 @@ export default function MissionEventsPage() {
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search type, actor, payload..."
+          placeholder="Search activity..."
+          aria-label="Search activity"
           className="rounded-md border border-border bg-background px-3 py-2 text-sm"
         />
-        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as typeof typeFilter)} className="rounded-md border border-border bg-background px-3 py-2 text-sm">
+        <select
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value as typeof typeFilter)}
+          aria-label="Filter by type"
+          className="rounded-md border border-border bg-background px-3 py-2 text-sm"
+        >
           {EVENT_TYPES.map((type) => (
             <option key={type} value={type}>{type === "all" ? "All types" : formatEventType(type)}</option>
           ))}
         </select>
-        <select value={actorFilter} onChange={(e) => setActorFilter(e.target.value as typeof actorFilter)} className="rounded-md border border-border bg-background px-3 py-2 text-sm">
+        <select
+          value={actorFilter}
+          onChange={(e) => setActorFilter(e.target.value as typeof actorFilter)}
+          aria-label="Filter by actor"
+          className="rounded-md border border-border bg-background px-3 py-2 text-sm"
+        >
           {EVENT_ACTORS.map((actor) => (
             <option key={actor} value={actor}>{actor === "all" ? "All actors" : actor}</option>
           ))}
@@ -146,7 +162,7 @@ export default function MissionEventsPage() {
       </div>
 
       {isLoading ? <div className="rounded-2xl border border-border/20 bg-muted/20 p-4 text-sm text-muted-foreground">Loading events...</div> : null}
-      {error ? <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{error}</div> : null}
+      {error ? <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{error}</div> : null}
 
       <div className="space-y-3" role="list" aria-label="Activity">
         {!isLoading && filteredEvents.length === 0 ? (
@@ -156,13 +172,15 @@ export default function MissionEventsPage() {
         {filteredEvents.map((event) => (
           <div key={event.id} role="listitem" className="rounded-2xl border border-border/20 bg-background p-4">
             <div className="flex items-start justify-between gap-4">
-              <div>
+              <div className="min-w-0 flex-1 space-y-1">
                 <p className="text-sm font-semibold capitalize">{formatEventType(event.type)}</p>
-                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <p className="text-sm text-foreground">{summarizeEvent(event)}</p>
+                <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                   <OriginBadge origin={event.actor} /> {formatTimestamp(event.createdAt)}
+                  {event.confirmedBy === "user" && " · confirmed by you"}
                 </p>
                 {event.cause && (
-                  <p className="mt-2 text-sm">
+                  <p className="pt-1 text-xs text-muted-foreground">
                     {event.turnId && requestByTurn[event.turnId] ? (
                       <>
                         Because you asked: <q className="italic">{requestByTurn[event.turnId]}</q>
@@ -170,16 +188,22 @@ export default function MissionEventsPage() {
                     ) : (
                       "Made by Velora from chat"
                     )}
-                    <span className="block text-xs text-muted-foreground">
-                      via {event.cause.tool}({JSON.stringify(event.cause.args)})
-                      {event.confirmedBy === "user" && " · confirmed by you"}
-                    </span>
                   </p>
                 )}
               </div>
-              <span className="rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">{event.id.slice(0, 8)}</span>
+              <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">{event.id.slice(0, 8)}</span>
             </div>
-            <pre className="mt-3 overflow-auto rounded-xl bg-muted/40 p-3 text-xs text-muted-foreground">{JSON.stringify(event.payload, null, 2)}</pre>
+            <details className="mt-3 text-xs text-muted-foreground">
+              <summary className="cursor-pointer select-none hover:text-foreground">Technical details</summary>
+              <div className="mt-2 space-y-2 rounded-xl bg-muted/40 p-3">
+                {event.cause && (
+                  <p>
+                    Tool: <code className="font-mono">{event.cause.tool}({JSON.stringify(event.cause.args)})</code>
+                  </p>
+                )}
+                <pre className="overflow-auto">{JSON.stringify(event.payload, null, 2)}</pre>
+              </div>
+            </details>
           </div>
         ))}
       </div>

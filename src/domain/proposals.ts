@@ -126,6 +126,7 @@ export async function acceptProposal(
       priority: t.priority ?? "medium",
       risk: "low",
       source: "agent", // drafted by Velora, accepted by the user
+      ...(t.rationale ? { rationale: t.rationale } : {}),
       dependsOn: t.dependsOn.map((key) => idByKey.get(key)!).filter(Boolean),
       // Preserve plan order for same-millisecond listing.
       createdAt: new Date(Date.parse(now) + i).toISOString(),

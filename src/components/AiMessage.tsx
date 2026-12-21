@@ -5,6 +5,7 @@ import { ExtractedInfo } from "./documents/ExtractedInfo";
 import ReactMarkdown from "react-markdown";
 import { OriginBadge } from "@/components/OriginBadge";
 import remarkGfm from "remark-gfm";
+import { formatMessageTime } from "@/lib/format-event";
 
 const messageConfig = {
   suggestion: {
@@ -54,7 +55,7 @@ export function AiMessage({ message }: { message: Message }) {
             {message.text}
           </p>
           <p className="mt-1.5 text-[11px] text-primary-foreground/80">
-            {message.createdAt}
+            {formatMessageTime(message.createdAt)}
           </p>
         </div>
       </div>
@@ -95,7 +96,7 @@ export function AiMessage({ message }: { message: Message }) {
           )}
         </div>
         {message.extractedData && <ExtractedInfo extractedData={message.extractedData} />}
-        <p className="mt-1.5 text-[11px] text-muted-foreground">{message.createdAt}</p>
+        <p className="mt-1.5 text-[11px] text-muted-foreground">{formatMessageTime(message.createdAt)}</p>
       </div>
     </div>
   );

@@ -1,19 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { LEGAL_VERSION, MINIMUM_AGE } from "@/lib/legal";
 
 /**
  * Asks a signed-in user, once per version of the terms, to confirm they're
  * 18+ and accept the Terms and Privacy Policy (docs/08-LEGAL-RISKS.md A3,
- * C1). The acceptance is stored with its version and time. The legal pages
- * themselves stay readable without accepting.
+ * C1). Uses the accessible Radix Dialog primitive for focus trapping.
  */
 export function ConsentGate() {
-  const pathname = usePathname();
   const [needed, setNeeded] = useState(false);
   const [adult, setAdult] = useState(false);
   const [agreed, setAgreed] = useState(false);
@@ -30,8 +35,6 @@ export function ConsentGate() {
       cancelled = true;
     };
   }, []);
-
-  if (!needed || pathname === "/privacy" || pathname === "/terms") return null;
 
   async function accept() {
     setIsSaving(true);
@@ -52,22 +55,44 @@ export function ConsentGate() {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="consent-title" className="w-full max-w-lg space-y-4 rounded-xl bg-background p-6 shadow-lg">
-        <h2 id="consent-title" className="text-lg font-semibold">
-          Before you start
-        </h2>
+    <Dialog open={needed}>
+      <DialogContent
+        showCloseButton={false}
+        onEscapeKeyDown={(e) => e.preventDefault()}
+        onInteractOutside={(e) => e.preventDefault()}
+        className="sm:max-w-lg"
+      >
+        <DialogHeader>
+          <DialogTitle>Before you start</DialogTitle>
+          <DialogDescription>
+            A few things to know before using Velora.
+          </DialogDescription>
+        </DialogHeader>
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
-          <li>Velora helps you organise a big move or change. It is an AI and can be wrong, and it doesn&apos;t give legal, immigration, medical or financial advice — check important details with official sources.</li>
-          <li>Your missions, chats and documents are stored with our providers (MongoDB, Cloudflare, Google), including outside Kenya. AI features send what they need to Google&apos;s Gemini.</li>
+          <li>
+            Velora helps you organise a big move or change. It is an AI and can be wrong, and it doesn&apos;t give legal,
+            immigration, medical or financial advice — check important details with official sources.
+          </li>
+          <li>
+            Your missions, chats and documents are stored with our providers (MongoDB, Cloudflare, Google), including
+            outside Kenya. AI features send what they need to Google&apos;s Gemini.
+          </li>
           <li>You can download or delete everything at any time in Settings.</li>
         </ul>
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={adult} onChange={(e) => setAdult(e.target.checked)} />
+        <label className="flex items-start gap-2.5 text-sm">
+          <Checkbox
+            className="mt-0.5"
+            checked={adult}
+            onCheckedChange={(checked) => setAdult(checked === true)}
+          />
           <span>I am {MINIMUM_AGE} or older.</span>
         </label>
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+        <label className="flex items-start gap-2.5 text-sm">
+          <Checkbox
+            className="mt-0.5"
+            checked={agreed}
+            onCheckedChange={(checked) => setAgreed(checked === true)}
+          />
           <span>
             I agree to the{" "}
             <Link href="/terms" target="_blank" className="underline">
@@ -80,11 +105,15 @@ export function ConsentGate() {
             , including storing my data with the providers named there.
           </span>
         </label>
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
         <Button className="w-full" disabled={!adult || !agreed || isSaving} onClick={accept}>
           {isSaving ? "Saving…" : "Continue"}
         </Button>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

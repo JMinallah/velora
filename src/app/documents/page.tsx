@@ -1,14 +1,19 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Plus, Sparkles } from "lucide-react";
 import { DocumentList } from "@/components/documents/DocumentList";
 import { FileUpload } from "@/components/documents/FileUpload";
+import { Button } from "@/components/ui/button";
 import type { DocumentRecord, MissionRecord } from "@/domain/collections";
 
 export default function DocumentsPage() {
   const [missions, setMissions] = useState<MissionRecord[]>([]);
+  const [isLoadingMissions, setIsLoadingMissions] = useState(true);
   const [activeMissionId, setActiveMissionId] = useState("");
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
+  const [isLoadingDocs, setIsLoadingDocs] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -16,6 +21,7 @@ export default function DocumentsPage() {
 
     async function loadMissions() {
       try {
+        setIsLoadingMissions(true);
         const response = await fetch("/api/missions");
         const data = await response.json().catch(() => ({}));
 
@@ -31,6 +37,8 @@ export default function DocumentsPage() {
         if (!cancelled) {
           setError(loadError instanceof Error ? loadError.message : "Failed to load missions");
         }
+      } finally {
+        if (!cancelled) setIsLoadingMissions(false);
       }
     }
 
@@ -48,6 +56,8 @@ export default function DocumentsPage() {
 
     async function loadDocuments() {
       try {
+        setIsLoadingDocs(true);
+        setError(null);
         const response = await fetch(`/api/missions/${activeMissionId}/documents`);
         const data = await response.json().catch(() => ({}));
 
@@ -62,6 +72,8 @@ export default function DocumentsPage() {
         if (!cancelled) {
           setError(loadError instanceof Error ? loadError.message : "Failed to load documents");
         }
+      } finally {
+        if (!cancelled) setIsLoadingDocs(false);
       }
     }
 
@@ -75,7 +87,7 @@ export default function DocumentsPage() {
   const activeMission = missions.find((mission) => mission.id === activeMissionId);
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-8">
       <div>
         <h1 className="text-3xl font-bold tracking-tight">
           Document Intelligence
@@ -84,43 +96,78 @@ export default function DocumentsPage() {
           Upload passports, offer letters, leases and more. Velora reads them and
           pulls out the key details for you to confirm — files are stored privately.
         </p>
-        {error ? <p className="mt-2 text-sm text-red-500">{error}</p> : null}
-      </div>
-      <div className="flex flex-col gap-2">
-        <label className="text-sm font-medium">Mission</label>
-        <select
-          value={activeMissionId}
-          onChange={(event) => setActiveMissionId(event.target.value)}
-          className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-        >
-          {missions.map((mission) => (
-            <option key={mission.id} value={mission.id}>
-              {mission.title}
-            </option>
-          ))}
-        </select>
-        {activeMission ? (
-          <p className="text-xs text-muted-foreground">{activeMission.subtitle}</p>
+        {error ? (
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            {error}
+          </p>
         ) : null}
       </div>
-      <div className="grid gap-8 lg:grid-cols-2">
-        <div className="flex flex-col gap-8">
-          <FileUpload
-            missionId={activeMissionId}
-            onUploaded={(document) =>
-              setDocuments((current) => [document, ...current.filter((d) => d.id !== document.id)])
-            }
-          />
+
+      {!isLoadingMissions && missions.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-border bg-background p-10 text-center">
+          <h2 className="text-xl font-semibold">Create a mission first</h2>
+          <p className="max-w-sm text-sm text-muted-foreground">
+            Documents are stored privately inside a mission so Velora can connect expiry dates and confirmed facts to your plan.
+          </p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button asChild>
+              <Link href="/mission/new">
+                <Plus /> Plan it myself
+              </Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href="/onboarding">
+                <Sparkles /> Plan with AI
+              </Link>
+            </Button>
+          </div>
         </div>
-        <div className="flex flex-col gap-8">
-          <DocumentList
-            missionId={activeMissionId}
-            documents={documents}
-            onDeleted={(id) => setDocuments((current) => current.filter((d) => d.id !== id))}
-            onUpdated={(doc) => setDocuments((current) => current.map((d) => (d.id === doc.id ? doc : d)))}
-          />
-        </div>
-      </div>
+      ) : (
+        <>
+          <div className="flex flex-col gap-2">
+            <label htmlFor="documents-mission" className="text-sm font-medium">
+              Mission
+            </label>
+            <select
+              id="documents-mission"
+              value={activeMissionId}
+              onChange={(event) => setActiveMissionId(event.target.value)}
+              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+            >
+              {missions.map((mission) => (
+                <option key={mission.id} value={mission.id}>
+                  {mission.title}
+                </option>
+              ))}
+            </select>
+            {activeMission?.subtitle ? (
+              <p className="text-xs text-muted-foreground">{activeMission.subtitle}</p>
+            ) : null}
+          </div>
+          <div className="grid gap-8 lg:grid-cols-2">
+            <div className="flex flex-col gap-8">
+              <FileUpload
+                missionId={activeMissionId}
+                onUploaded={(document) =>
+                  setDocuments((current) => [document, ...current.filter((d) => d.id !== document.id)])
+                }
+              />
+            </div>
+            <div className="flex flex-col gap-8">
+              {isLoadingDocs ? (
+                <p className="text-sm text-muted-foreground">Loading documents…</p>
+              ) : (
+                <DocumentList
+                  missionId={activeMissionId}
+                  documents={documents}
+                  onDeleted={(id) => setDocuments((current) => current.filter((d) => d.id !== id))}
+                  onUpdated={(doc) => setDocuments((current) => current.map((d) => (d.id === doc.id ? doc : d)))}
+                />
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

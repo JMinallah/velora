@@ -32,18 +32,35 @@ function describe(event: EventRecord): string {
 
 export async function latestUndoable(userId: string, missionId: string): Promise<UndoableChange | null> {
   const events = (await getDb()).collection<EventRecord>(COLLECTIONS.events)
-  const undone = new Set(
-    (await events.find({ userId, missionId, type: "change-undone" }, { projection: { payload: 1 } }).toArray()).map(
-      (e) => e.payload.eventId as string
-    )
+  const settled = new Set(
+    (
+      await events
+        .find({ userId, missionId, type: { $in: ["change-undone", "change-undo-skipped"] } }, { projection: { payload: 1 } })
+        .toArray()
+    ).map((e) => e.payload.eventId as string)
   )
   const candidates = events
     .find({ userId, missionId, undo: { $exists: true } }, { projection: { _id: 0 } })
     .sort({ createdAt: -1 })
   for await (const event of candidates) {
-    if (!undone.has(event.id)) return { eventId: event.id, description: describe(event), at: event.createdAt }
+    if (!settled.has(event.id)) return { eventId: event.id, description: describe(event), at: event.createdAt }
   }
   return null
+}
+
+/** Marks a conflicted undo entry as skipped so earlier clean changes remain undoable. */
+export async function skipUndoable(userId: string, missionId: string, eventId: string): Promise<UndoOutcome> {
+  const latest = await latestUndoable(userId, missionId)
+  if (!latest) return { kind: "nothing" }
+  if (latest.eventId !== eventId) return { kind: "not_latest" }
+
+  await emitEvent(userId, {
+    missionId,
+    type: "change-undo-skipped",
+    actor: "user",
+    payload: { eventId, skipped: latest.description },
+  })
+  return { kind: "undone", description: latest.description }
 }
 
 export type UndoOutcome =

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/with-auth"
 import { serverError } from "@/lib/http"
 import { acceptReplan } from "@/domain/replan"
+import { setReplanStatus } from "@/domain/messages"
 
 /** Apply the whole re-plan in one transaction — or nothing, if any affected task was edited since. */
 export const POST = withAuth<{ id: string; replanId: string }>(async (_req, session, { params }) => {
@@ -10,6 +11,7 @@ export const POST = withAuth<{ id: string; replanId: string }>(async (_req, sess
     const outcome = await acceptReplan(session.userId, id, replanId)
     switch (outcome.kind) {
       case "accepted":
+        await setReplanStatus(session.userId, replanId, "accepted")
         return NextResponse.json({ success: true, data: outcome })
       case "not_found":
         return NextResponse.json({ success: false, error: "not found" }, { status: 404 })

@@ -4,6 +4,8 @@ import { toolRegistry, toolDeclarations, destructiveTools } from "./tools"
 import { coordinatorPrompt, PROMPT_VERSION } from "./prompts/coordinator.v4"
 import * as missions from "@/domain/missions"
 import * as tasks from "@/domain/tasks"
+import * as documents from "@/domain/documents"
+import type { MissionRecord } from "@/domain/collections"
 import { computeRisk, RISK_LABEL } from "@/domain/risk"
 import { proposeAction } from "@/domain/pendingActions"
 import type { ProposedActionView, ReplanCardView } from "@/types"
@@ -64,16 +66,25 @@ function withDeadline<T>(promise: Promise<T>, msRemaining: number): Promise<T> {
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer))
 }
 
-export async function buildMissionSnapshot(userId: string, missionId: string): Promise<string> {
-  const mission = await missions.getMission(userId, missionId)
+export async function buildMissionSnapshot(
+  userId: string,
+  missionId: string,
+  preloadedMission?: MissionRecord | null
+): Promise<string> {
+  const mission = preloadedMission === undefined ? await missions.getMission(userId, missionId) : preloadedMission
   if (!mission) return "No mission found."
-  const all = await tasks.listTasks(userId, missionId)
+  const [all, docs] = await Promise.all([
+    tasks.listTasks(userId, missionId),
+    documents.listDocuments(userId, missionId),
+  ])
   const open = all.filter((t) => !t.completed)
   const risk = computeRisk({ targetDate: mission.targetDate, tasks: all, today: new Date().toISOString().slice(0, 10) })
   const soon = open
     .filter((t) => t.dueDate)
     .sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))
     .slice(0, 5)
+  const verifiedDocs = docs.filter((d) => d.extraction?.status === "done" && d.extraction.verified)
+  const unverifiedCount = docs.filter((d) => d.extraction?.status === "done" && !d.extraction.verified).length
 
   return [
     `Title: ${mission.title}`,
@@ -89,6 +100,18 @@ export async function buildMissionSnapshot(userId: string, missionId: string): P
     soon.length > 0
       ? `Nearest deadlines:\n${soon.map((t) => `  - ${t.label} (due ${String(t.dueDate).slice(0, 10)})`).join("\n")}`
       : null,
+    verifiedDocs.length > 0
+      ? `Confirmed documents (${verifiedDocs.length}):\n${verifiedDocs
+          .slice(0, 8)
+          .map((d) => {
+            const ex = d.extraction!
+            const exp = ex.expiryDate ? `, expires ${ex.expiryDate.slice(0, 10)}` : ""
+            return `  - ${d.name} (${ex.documentType ?? "document"}${exp})`
+          })
+          .join("\n")}${unverifiedCount > 0 ? `\n  (${unverifiedCount} additional uploaded document(s) have unverified details — call searchDocumentFacts or ask the user to confirm them on Documents.)` : ""}`
+      : unverifiedCount > 0
+        ? `Documents: ${unverifiedCount} uploaded with unverified details (not usable as facts until the user confirms them on Documents).`
+        : null,
   ]
     .filter(Boolean)
     .join("\n")
@@ -104,14 +127,18 @@ export async function runAgentTurn(input: {
   wallClockMs?: number
   /** Links this turn's messages and events; generated when not given. */
   turnId?: string
+  /** Optional abort signal (e.g. client disconnected). */
+  signal?: AbortSignal
   /** Receives text as it is generated and receipts as tools complete; enables provider streaming. */
   onEvent?: (event: AgentStreamEvent) => void
 }): Promise<AgentRunResult> {
   const startedAt = Date.now()
   const turnId = input.turnId ?? randomUUID()
+  // Load the mission once for both autonomy settings and the snapshot.
+  const mission = await missions.getMission(input.userId, input.missionId)
   // FR-TRS-4: with "confirm-writes", every write tool proposes like a destructive one.
-  const askFirst = (await missions.getMission(input.userId, input.missionId))?.settings?.autonomy === "confirm-writes"
-  const snapshot = await buildMissionSnapshot(input.userId, input.missionId)
+  const askFirst = mission?.settings?.autonomy === "confirm-writes"
+  const snapshot = await buildMissionSnapshot(input.userId, input.missionId, mission)
   const system = coordinatorPrompt({
     missionSnapshot: snapshot,
     today: new Date().toISOString().slice(0, 10),
@@ -156,6 +183,9 @@ export async function runAgentTurn(input: {
     // Abort the request itself at the deadline (providers that honour the
     // signal stop the network call); withDeadline covers providers that don't.
     const controller = new AbortController()
+    const onExternalAbort = () => controller.abort()
+    if (input.signal?.aborted) return null
+    input.signal?.addEventListener("abort", onExternalAbort, { once: true })
     const timer = setTimeout(() => controller.abort(), Math.max(0, ms))
     const request = { system, turns, tools: callTools, signal: controller.signal }
     const onEvent = input.onEvent
@@ -170,6 +200,7 @@ export async function runAgentTurn(input: {
       throw error
     } finally {
       clearTimeout(timer)
+      input.signal?.removeEventListener("abort", onExternalAbort)
     }
   }
 
@@ -193,6 +224,7 @@ export async function runAgentTurn(input: {
     })
 
     for (const call of response.toolCalls) {
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) break
       // Destructive tools — and, when the user asked to confirm every change,
       // write tools too — only propose: the call is validated, described from
       // current data, and parked for the user's confirmation. Nothing executes.
@@ -297,14 +329,14 @@ export async function runAgentTurn(input: {
       )
     }
 
-    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-      turns.push({
-        role: "user",
-        text: "SYSTEM NOTE: several tool calls failed. Stop calling tools and answer the user with what you have, stating plainly what you could not complete.",
-      })
-      const final = await generate([])
-      return finish(final?.text || "I couldn't complete that — something kept failing. Please try again.", steps + 1)
-    }
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        turns.push({
+          role: "user",
+          text: "Note: several tool calls failed. Stop calling tools and answer the user with what you have, stating plainly what you could not complete.",
+        })
+        const final = await generate([])
+        return finish(final?.text || "I couldn't complete that — something kept failing. Please try again.", steps + 1)
+      }
   }
 
   return finish(
