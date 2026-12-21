@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Lock, Pencil, Trash2 } from "lucide-react";
 import type { TaskRecord } from "@/domain/collections";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api-client";
 import { OriginBadge } from "@/components/OriginBadge";
@@ -12,12 +13,12 @@ import { formatDisplayDate, toDateInputValue } from "@/lib/dates";
 type Priority = "low" | "medium" | "high";
 const PRIORITIES: Priority[] = ["low", "medium", "high"];
 
-const selectClass = "h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm";
+const selectClass = "h-8 rounded-lg border border-input bg-background px-2.5 text-sm";
 
 /**
  * A mission's tasks with full manual CRUD (docs/06-DELIVERY-PLAN.md 2.5-6):
- * add, complete/reopen, edit, delete. Works with AI disabled; the agent uses
- * the same API through its tools.
+ * add, complete/reopen, edit, delete. Groups by phase when tasks come from a
+ * phased plan, and keeps the server's chronological order (append on create).
  */
 export function TaskList({
   missionId,
@@ -32,9 +33,27 @@ export function TaskList({
 
   const replaceTask = (task: TaskRecord) => onChange((cur) => cur.map((t) => (t.id === task.id ? task : t)));
 
+  // Preserve chronological phase order when any task belongs to a phase.
+  const hasPhases = tasks.some((t) => Boolean(t.phase));
+  const groups: { phase: string | null; items: TaskRecord[] }[] = [];
+  if (hasPhases) {
+    const byPhase = new Map<string, TaskRecord[]>();
+    for (const task of tasks) {
+      const name = task.phase || "Other tasks";
+      const list = byPhase.get(name);
+      if (list) list.push(task);
+      else byPhase.set(name, [task]);
+    }
+    for (const [phase, items] of byPhase.entries()) {
+      groups.push({ phase, items });
+    }
+  } else {
+    groups.push({ phase: null, items: tasks });
+  }
+
   return (
     <div className="space-y-4">
-      <NewTaskForm missionId={missionId} onCreated={(task) => onChange((cur) => [task, ...cur])} />
+      <NewTaskForm missionId={missionId} onCreated={(task) => onChange((cur) => [...cur, task])} />
 
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -46,17 +65,36 @@ export function TaskList({
         <p className="text-sm text-muted-foreground">No tasks yet.</p>
       ) : (
         <ul className="space-y-3" aria-label="Tasks">
-          {tasks.map((task) => (
-            <TaskRow
-              key={task.id}
-              missionId={missionId}
-              task={task}
-              allTasks={tasks}
-              onUpdated={replaceTask}
-              onDeleted={() => onChange((cur) => cur.filter((t) => t.id !== task.id))}
-              onError={setError}
-            />
-          ))}
+          {groups.map((group) => {
+            const doneCount = group.items.filter((t) => t.completed).length;
+            return (
+              <li key={group.phase ?? "all"} className="space-y-3">
+                {group.phase && (
+                  <div className="flex items-center justify-between border-b border-border/60 pb-1 pt-2 first:pt-0">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      {group.phase}
+                    </h3>
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      {doneCount}/{group.items.length} done
+                    </span>
+                  </div>
+                )}
+                <ul className="space-y-3">
+                  {group.items.map((task) => (
+                    <TaskRow
+                      key={task.id}
+                      missionId={missionId}
+                      task={task}
+                      allTasks={tasks}
+                      onUpdated={replaceTask}
+                      onDeleted={() => onChange((cur) => cur.filter((t) => t.id !== task.id))}
+                      onError={setError}
+                    />
+                  ))}
+                </ul>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -152,7 +190,7 @@ function TaskRow({
   const [isBusy, setIsBusy] = useState(false);
   const taskUrl = `/api/missions/${missionId}/tasks/${task.id}`;
   const due = formatDisplayDate(task.dueDate);
-  const meta = [task.phase, task.category, task.priority].filter(Boolean).join(" · ");
+  const meta = [task.category, task.priority].filter(Boolean).join(" · ");
   const prerequisites = (task.dependsOn ?? [])
     .map((id) => allTasks.find((t) => t.id === id))
     .filter((t): t is TaskRecord => Boolean(t));
@@ -208,16 +246,15 @@ function TaskRow({
 
   return (
     <li className="flex items-start gap-3">
-      <input
-        type="checkbox"
+      <Checkbox
         className="mt-1"
         checked={Boolean(task.completed)}
         disabled={isBusy}
         aria-label={`Done: ${task.label}`}
-        onChange={(e) => toggleCompleted(e.target.checked)}
+        onCheckedChange={(checked) => toggleCompleted(checked === true)}
       />
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-1.5">
+        <p className="flex flex-wrap items-center gap-1.5">
           <span className={`font-medium ${task.completed ? "text-muted-foreground line-through" : ""}`}>{task.label}</span>
           {task.source === "agent" && <OriginBadge origin="agent" title="Added by Velora" />}
         </p>
@@ -225,6 +262,9 @@ function TaskRow({
           {meta}
           {due && <> · Due {due}</>}
         </p>
+        {task.rationale && !task.completed && (
+          <p className="text-xs text-muted-foreground">Why: {task.rationale}</p>
+        )}
         {waitingOn.length > 0 ? (
           <p className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">
             <Lock className="size-3" aria-hidden /> Waiting on: {waitingOn.map((t) => t.label).join(", ")}
@@ -347,11 +387,10 @@ function TaskEditForm({
           <div className="flex max-h-32 flex-col gap-1 overflow-y-auto">
             {otherTasks.map((other) => (
               <label key={other.id} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={dependsOn.includes(other.id)}
-                  onChange={(e) =>
-                    setDependsOn((cur) => (e.target.checked ? [...cur, other.id] : cur.filter((id) => id !== other.id)))
+                  onCheckedChange={(checked) =>
+                    setDependsOn((cur) => (checked === true ? [...cur, other.id] : cur.filter((id) => id !== other.id)))
                   }
                 />
                 {other.label}

@@ -46,3 +46,15 @@ export async function setConfirmationStatus(
     .collection<MessageRecord>(COLLECTIONS.messages)
     .updateOne({ userId, type: "confirmation", "action.id": actionId }, { $set: { "action.status": status } })
 }
+
+/** Keeps a stored re-plan card in step with the user's decision. */
+export async function setReplanStatus(
+  userId: string,
+  replanId: string,
+  status: NonNullable<MessageRecord["replan"]>["status"]
+): Promise<void> {
+  const db = await getDb()
+  await db
+    .collection<MessageRecord>(COLLECTIONS.messages)
+    .updateOne({ userId, type: "replan", "replan.id": replanId }, { $set: { "replan.status": status } })
+}

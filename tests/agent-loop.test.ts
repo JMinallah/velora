@@ -33,6 +33,35 @@ vi.mock("@/domain/tasks", () => ({
   deleteTask: vi.fn(),
 }))
 vi.mock("@/domain/reminders", () => ({ createReminder: vi.fn() }))
+vi.mock("@/domain/documents", () => ({
+  listDocuments: vi.fn().mockResolvedValue([
+    {
+      id: "d-verified",
+      name: "passport.pdf",
+      extraction: {
+        status: "done",
+        documentType: "passport",
+        title: "Republic of Kenya Passport",
+        fields: [{ label: "Passport No", value: "AK1234567" }],
+        expiryDate: "2032-03-02",
+        verified: true,
+        extractedAt: "2026-10-01T00:00:00.000Z",
+      },
+    },
+    {
+      id: "d-unverified",
+      name: "draft-lease.pdf",
+      extraction: {
+        status: "done",
+        documentType: "lease",
+        title: "Draft Lease",
+        fields: [{ label: "Secret", value: "UNVERIFIED_VALUE" }],
+        verified: false,
+        extractedAt: "2026-10-01T00:00:00.000Z",
+      },
+    },
+  ]),
+}))
 vi.mock("@/domain/pendingActions", () => ({
   proposeAction: vi.fn().mockImplementation(async (_u: string, input: { tool: string; summary: string }) => ({
     id: "act-1",
@@ -44,7 +73,7 @@ vi.mock("@/domain/pendingActions", () => ({
   })),
 }))
 
-import { runAgentTurn } from "@/agent/loop"
+import { buildMissionSnapshot, runAgentTurn } from "@/agent/loop"
 import * as tasks from "@/domain/tasks"
 import * as missions from "@/domain/missions"
 
@@ -297,6 +326,38 @@ describe("runAgentTurn", () => {
       const run = await pending
       expect(run.receipts.map((r) => r.text)).toEqual(['Created task "Book movers"'])
       expect(run.reply).toMatch(/actions listed above did complete/i)
+    })
+
+    it("aborts cleanly when the caller's signal aborts", async () => {
+      const controller = new AbortController()
+      controller.abort()
+      const provider: LlmProvider = { generate: vi.fn().mockResolvedValue({ text: "never", toolCalls: [] }) }
+      const run = await runAgentTurn({ provider, ...base, signal: controller.signal })
+      expect(provider.generate).not.toHaveBeenCalled()
+      expect(run.reply).toMatch(/ran out of time/i)
+    })
+  })
+
+  describe("document grounding (FR-DOC-2/3)", () => {
+    it("includes only confirmed documents in the mission snapshot", async () => {
+      const snapshot = await buildMissionSnapshot("u1", "m1")
+      expect(snapshot).toContain("passport.pdf")
+      expect(snapshot).toContain("expires 2032-03-02")
+      expect(snapshot).not.toContain("UNVERIFIED_VALUE")
+      expect(snapshot).not.toContain("draft-lease.pdf")
+      expect(snapshot).toContain("1 additional uploaded document(s) have unverified details")
+    })
+
+    it("searchDocumentFacts returns only verified extractions and hides unverified fields", async () => {
+      const { toolRegistry } = await import("@/agent/tools")
+      const res = await toolRegistry.searchDocumentFacts.execute("u1", "m1", { query: "passport" }, { turnId: "t1" })
+      const data = res.result as { verifiedCount: number; unverifiedCount: number; documents: { name: string }[] }
+      expect(data.verifiedCount).toBe(1)
+      expect(data.unverifiedCount).toBe(1)
+      expect(data.documents.map((d) => d.name)).toEqual(["passport.pdf"])
+
+      const hidden = await toolRegistry.searchDocumentFacts.execute("u1", "m1", { query: "UNVERIFIED_VALUE" }, { turnId: "t1" })
+      expect((hidden.result as { documents: unknown[] }).documents).toEqual([])
     })
   })
 })

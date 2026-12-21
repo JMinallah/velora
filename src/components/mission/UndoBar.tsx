@@ -8,7 +8,8 @@ type Undoable = { eventId: string; description: string; at: string };
 
 /**
  * Undo for Velora's most recent change in this mission (FR-AGT-6). Refuses —
- * with an explanation — when the user has edited the record since.
+ * with an explanation — when the user has edited the record since, and lets
+ * the user skip that conflicted item so earlier clean changes stay undoable.
  */
 export function UndoBar({
   missionId,
@@ -23,6 +24,7 @@ export function UndoBar({
   const [undoable, setUndoable] = useState<Undoable | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [hasConflict, setHasConflict] = useState(false);
 
   const fetchUndoable = useCallback(async (): Promise<Undoable | null> => {
     try {
@@ -41,6 +43,7 @@ export function UndoBar({
       if (cancelled) return;
       setUndoable(next);
       setNote(null);
+      setHasConflict(false);
     });
     return () => {
       cancelled = true;
@@ -53,6 +56,7 @@ export function UndoBar({
     if (!undoable) return;
     setIsBusy(true);
     setNote(null);
+    setHasConflict(false);
     try {
       const res = await fetch(`/api/missions/${missionId}/undo`, {
         method: "POST",
@@ -66,10 +70,33 @@ export function UndoBar({
         onUndone(data.data.undid);
       } else {
         setNote(typeof data?.error === "string" ? data.error : "Couldn't undo that.");
+        setHasConflict(data?.code === "edited_since");
         setUndoable(await fetchUndoable());
       }
     } catch {
       setNote("Couldn't reach the server — nothing was changed.");
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const skip = async () => {
+    if (!undoable) return;
+    setIsBusy(true);
+    try {
+      const res = await fetch(`/api/missions/${missionId}/undo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventId: undoable.eventId, action: "skip" }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        setHasConflict(false);
+        setNote(data.data.next ? "Skipped — you can now undo the previous change." : null);
+        setUndoable(data.data.next);
+      }
+    } catch {
+      setNote("Couldn't reach the server.");
     } finally {
       setIsBusy(false);
     }
@@ -85,6 +112,11 @@ export function UndoBar({
           <Button size="xs" variant="outline" onClick={undo} disabled={isBusy}>
             <Undo2 /> {isBusy ? "Undoing..." : "Undo"}
           </Button>
+          {hasConflict && (
+            <Button size="xs" variant="ghost" onClick={skip} disabled={isBusy}>
+              Skip
+            </Button>
+          )}
         </>
       )}
       {note && (

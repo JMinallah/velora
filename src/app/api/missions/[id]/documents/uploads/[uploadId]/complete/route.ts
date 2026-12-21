@@ -10,7 +10,7 @@ export const POST = withAuth<{ id: string; uploadId: string }>(async (_req, sess
     const outcome = await completeUpload(session.userId, id, uploadId)
     switch (outcome.kind) {
       case "ok":
-        // Extraction (quarantined multimodal analysis, delivery plan 5-3) runs from here once it lands.
+        // Quarantined extraction runs separately via POST .../documents/[docId]/extract once the user allows AI reading.
         return NextResponse.json({ success: true, data: outcome.document }, { status: 201 })
       case "not_found":
         return NextResponse.json({ success: false, error: "not found" }, { status: 404 })

@@ -24,7 +24,7 @@ export type Message = {
   replan?: ReplanCardView;
 };
 
-export type ReplanCardView = { id: string; summary: string };
+export type ReplanCardView = { id: string; summary: string; status?: "proposed" | "accepted" | "rejected" };
 
 export type PendingActionStatus = "pending" | "executed" | "rejected" | "expired" | "failed";
 
@@ -61,6 +61,8 @@ export type Task = {
   dependsOn?: string[];
   /** Plan phase this task belongs to, e.g. "Before you go". */
   phase?: string;
+  /** Why this task is in the plan, when drafted by Velora. */
+  rationale?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -218,6 +220,7 @@ export type Event = {
     | "action-proposed"
     | "action-rejected"
     | "change-undone"
+    | "change-undo-skipped"
     | "mission-accepted"
     | "replan-accepted";
   actor: "user" | "agent" | "system";

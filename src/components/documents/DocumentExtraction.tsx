@@ -29,11 +29,18 @@ export function DocumentExtraction({
   const [expiryDate, setExpiryDate] = useState(extraction?.expiryDate?.slice(0, 10) ?? "");
   const [isBusy, setIsBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [reminderAdded, setReminderAdded] = useState(false);
 
   if (!extraction) return null;
   if (extraction.status === "failed") {
     return <p className="mt-2 text-xs text-muted-foreground">Velora couldn&apos;t read this document.</p>;
   }
+
+  const startEditing = () => {
+    setFields(extraction.fields ?? []);
+    setExpiryDate(extraction.expiryDate?.slice(0, 10) ?? "");
+    setIsEditing(true);
+  };
 
   const save = async (body: Record<string, unknown>) => {
     setIsBusy(true);
@@ -53,6 +60,7 @@ export function DocumentExtraction({
 
   const reminderAt = extraction.verified && extraction.expiryDate ? renewalReminderDate(extraction.expiryDate) : null;
   const addReminder = async () => {
+    if (reminderAdded) return;
     setIsBusy(true);
     const res = await fetch("/api/reminders", {
       method: "POST",
@@ -65,7 +73,12 @@ export function DocumentExtraction({
       }),
     });
     setIsBusy(false);
-    setNote(res.ok ? `Reminder set for ${formatDisplayDate(reminderAt)}.` : "Couldn't add the reminder.");
+    if (res.ok) {
+      setReminderAdded(true);
+      setNote(`Reminder set for ${formatDisplayDate(reminderAt)}.`);
+    } else {
+      setNote("Couldn't add the reminder.");
+    }
   };
 
   return (
@@ -141,7 +154,7 @@ export function DocumentExtraction({
               <Button size="xs" disabled={isBusy} onClick={() => save({})}>
                 These are correct
               </Button>
-              <Button size="xs" variant="outline" disabled={isBusy} onClick={() => setIsEditing(true)}>
+              <Button size="xs" variant="outline" disabled={isBusy} onClick={startEditing}>
                 Correct them
               </Button>
             </div>
@@ -151,8 +164,8 @@ export function DocumentExtraction({
               <span>
                 Expires {formatDisplayDate(extraction.expiryDate)} — add a renewal reminder for {formatDisplayDate(reminderAt)}?
               </span>
-              <Button size="xs" variant="outline" disabled={isBusy} onClick={addReminder}>
-                <BellPlus /> Add reminder
+              <Button size="xs" variant="outline" disabled={isBusy || reminderAdded} onClick={addReminder}>
+                <BellPlus /> {reminderAdded ? "Reminder added" : "Add reminder"}
               </Button>
             </div>
           )}

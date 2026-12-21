@@ -6,10 +6,12 @@ import { getLlmProvider } from "@/agent/providers"
 import { isDailyQuotaError, isTransientLlmError } from "@/agent/providers/gemini"
 import type { AgentTurn } from "@/agent/providers/types"
 import { getMission } from "@/domain/missions"
+import { listDocuments } from "@/domain/documents"
 import { listMessages, createMessage } from "@/domain/messages"
 import type { MessageRecord } from "@/domain/collections"
 import { aiPausedResponse, describeLlmFailure, llmUnavailable, readJson, serverError } from "@/lib/http"
 import { errorFields, log } from "@/lib/log"
+import type { ProposedActionView, ReplanCardView } from "@/types"
 
 const HISTORY_LIMIT = 20
 
@@ -106,7 +108,7 @@ async function persistTurn(userId: string, missionId: string, message: string, s
 export const POST = withAuth<{ id: string }>(async (req, session, { params }) => {
   try {
     const { id } = await params
-    const body = (await readJson(req)) as { message?: unknown } | null
+    const body = (await readJson(req)) as { message?: unknown; documentIds?: unknown } | null
     const message = typeof body?.message === "string" ? body.message.trim() : ""
     if (!message || message.length > 4000) {
       return NextResponse.json(
@@ -114,9 +116,32 @@ export const POST = withAuth<{ id: string }>(async (req, session, { params }) =>
         { status: 400 }
       )
     }
+    const requestedDocIds = Array.isArray(body?.documentIds)
+      ? body.documentIds.filter((d): d is string => typeof d === "string" && d.length > 0).slice(0, 10)
+      : []
 
     const mission = await getMission(session.userId, id)
     if (!mission) return NextResponse.json({ success: false, error: "not found" }, { status: 404 })
+
+    // If the user referenced uploaded documents, append only confirmed facts
+    // (FR-DOC-2/3) — unverified extractions are never treated as facts.
+    let agentMessage = message
+    if (requestedDocIds.length > 0) {
+      const docs = await listDocuments(session.userId, id)
+      const selected = docs.filter((d) => requestedDocIds.includes(d.id))
+      if (selected.length > 0) {
+        const lines = selected.map((d) => {
+          const ex = d.extraction
+          if (ex?.status === "done" && ex.verified) {
+            const fields = ex.fields.map((f) => `${f.label}: ${f.value}`).join("; ")
+            const exp = ex.expiryDate ? `; Expires: ${ex.expiryDate.slice(0, 10)}` : ""
+            return `- ${d.name} (confirmed ${ex.documentType ?? "document"}): ${fields}${exp}`
+          }
+          return `- ${d.name} (uploaded, details not yet confirmed by the user — do not treat its contents as verified facts)`
+        })
+        agentMessage = `${message}\n\nReferenced mission documents:\n${lines.join("\n")}`
+      }
+    }
 
     const provider = getLlmProvider()
     if (!provider) {
@@ -145,9 +170,10 @@ export const POST = withAuth<{ id: string }>(async (req, session, { params }) =>
       provider,
       userId: session.userId,
       missionId: id,
-      userMessage: message,
+      userMessage: agentMessage,
       history,
       turnId,
+      signal: req.signal,
     }
     const classify = (error: unknown) => ({
       isDailyQuota: isDailyQuotaError(error),
@@ -175,6 +201,9 @@ export const POST = withAuth<{ id: string }>(async (req, session, { params }) =>
           const send = (event: Record<string, unknown>) =>
             controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"))
           let firstTextAt: number | null = null
+          const partialReceipts: { tool: string; text: string }[] = []
+          const partialProposals: ProposedActionView[] = []
+          const partialReplans: ReplanCardView[] = []
           try {
             const run = await runAgentTurn({
               ...turn,
@@ -183,10 +212,13 @@ export const POST = withAuth<{ id: string }>(async (req, session, { params }) =>
                   firstTextAt ??= Date.now()
                   send({ type: "text", delta: event.delta })
                 } else if (event.type === "receipt") {
+                  partialReceipts.push(event.receipt)
                   send({ type: "receipt", tool: event.receipt.tool, text: event.receipt.text })
                 } else if (event.type === "confirmation") {
+                  partialProposals.push(event.action)
                   send({ type: "confirmation", action: event.action })
                 } else {
+                  partialReplans.push(event.replan)
                   send({ type: "replan", replan: event.replan })
                 }
               },
@@ -205,6 +237,20 @@ export const POST = withAuth<{ id: string }>(async (req, session, { params }) =>
           } catch (error) {
             const failure = describeLlmFailure(classify(error))
             if (!failure) log.error("server_error", { route: "POST /api/missions/[id]/chat (stream)", ...errorFields(error) })
+            // If any tool already mutated state before the error, persist the
+            // user message and receipts so chat history matches reality (FR-AGT-4).
+            if (partialReceipts.length > 0 || partialProposals.length > 0 || partialReplans.length > 0) {
+              await persistTurn(session.userId, id, message, sentAt, {
+                reply: "I hit an error before finishing, but the actions listed above did complete.",
+                receipts: partialReceipts,
+                proposals: partialProposals,
+                replans: partialReplans,
+                trace: [],
+                steps: 0,
+                promptVersion: "coordinator.v4",
+                turnId,
+              }).catch((persistErr) => log.error("partial_turn_persist_failed", errorFields(persistErr)))
+            }
             send({ type: "error", ...(failure ?? { code: "server_error", error: "Chat failed" }) })
           } finally {
             controller.close()

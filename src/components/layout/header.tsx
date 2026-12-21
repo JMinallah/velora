@@ -9,46 +9,15 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { NotificationBell } from "./NotificationBell";
-import { Home, LineChart, Menu, Package2, Settings, Users } from "lucide-react";
+import { Compass, FileText, Home, Menu, Settings, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type MouseEvent } from "react";
+import { useState, type MouseEvent } from "react";
 
-export function Header() {
+export function Header({ missionHref = "/onboarding" }: { missionHref?: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [timelineHref, setTimelineHref] = useState("/onboarding");
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadMissionHref() {
-      try {
-        const response = await fetch("/api/missions");
-        const data = await response.json().catch(() => ({}));
-
-        if (!response.ok || !data?.success) {
-          return;
-        }
-
-        const latestMissionId = data.data?.[0]?.id;
-        if (!cancelled && latestMissionId) {
-          setTimelineHref(`/mission/${latestMissionId}`);
-        }
-      } catch {
-        if (!cancelled) {
-          setTimelineHref("/onboarding");
-        }
-      }
-    }
-
-    loadMissionHref();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const handleNavClick = (
     event: MouseEvent<HTMLAnchorElement>,
@@ -69,42 +38,32 @@ export function Header() {
     router.push(href);
   };
 
-  const isDashboardActive = pathname === "/";
-  const isTimelineActive = pathname?.startsWith("/mission") ?? false;
-  const isDocumentsActive = pathname?.startsWith("/documents") ?? false;
-  const isSettingsActive = pathname?.startsWith("/settings") ?? false;
-
   const mobileNavItems = [
+    { href: "/", label: "Dashboard", icon: Home, active: pathname === "/" },
     {
-      href: "/",
-      label: "Dashboard",
-      icon: Home,
-      active: isDashboardActive,
-    },
-    {
-      href: timelineHref,
-      label: "Timeline",
-      icon: LineChart,
-      active: isTimelineActive,
+      href: missionHref,
+      label: "Active mission",
+      icon: Compass,
+      active: pathname?.startsWith("/mission") ?? false,
     },
     {
       href: "/documents",
       label: "Documents",
-      icon: Users,
-      active: isDocumentsActive,
+      icon: FileText,
+      active: pathname?.startsWith("/documents") ?? false,
     },
     {
       href: "/settings",
       label: "Settings",
       icon: Settings,
-      active: isSettingsActive,
+      active: pathname?.startsWith("/settings") ?? false,
     },
   ];
 
   return (
-    <header className="sticky top-0 flex h-14 items-center gap-4 bg-sidebar/95 px-4 shadow-sm supports-backdrop-filter:backdrop-blur lg:h-15 lg:px-6">
+    <header className="sticky top-0 z-20 flex h-14 items-center gap-4 bg-sidebar/95 px-4 shadow-sm supports-backdrop-filter:backdrop-blur lg:h-15 lg:px-6">
       <Link href="/" className="flex items-center gap-2 font-semibold md:hidden">
-        <Package2 className="h-6 w-6 text-primary" />
+        <Sparkles className="h-5 w-5 text-primary" aria-hidden />
         <span>Velora</span>
       </Link>
 
@@ -121,7 +80,7 @@ export function Header() {
             <SheetHeader>
               <SheetTitle className="sr-only">Navigation menu</SheetTitle>
               <SheetDescription className="sr-only">
-                Navigate between dashboard, timeline, documents, and settings.
+                Navigate between dashboard, active mission, documents, and settings.
               </SheetDescription>
             </SheetHeader>
             <nav className="grid gap-2 text-lg font-medium">
@@ -130,20 +89,19 @@ export function Header() {
                 onClick={(event) => handleNavClick(event, "/")}
                 className="flex items-center gap-2 text-lg font-semibold"
               >
-                <Package2 className="h-6 w-6 text-primary" />
+                <Sparkles className="h-5 w-5 text-primary" aria-hidden />
                 <span>Velora</span>
               </Link>
-                {mobileNavItems.map((item, index) => {
+              {mobileNavItems.map((item, index) => {
                 const Icon = item.icon;
-
                 return (
                   <Link
-                    key={item.href}
+                    key={item.label}
                     href={item.href}
                     onClick={(event) => handleNavClick(event, item.href)}
-                      className={`mx-[-0.65rem] flex items-center gap-4 rounded-xl px-3 py-2 hover:text-foreground ${
-                        index === 0 ? "mt-3" : ""
-                      } ${
+                    className={`mx-[-0.65rem] flex items-center gap-4 rounded-xl px-3 py-2 hover:text-foreground ${
+                      index === 0 ? "mt-3" : ""
+                    } ${
                       item.active
                         ? "bg-muted text-foreground"
                         : "text-muted-foreground"
@@ -153,12 +111,17 @@ export function Header() {
                       className={`h-4 w-4 ${
                         item.active ? "text-primary" : "text-muted-foreground"
                       }`}
+                      aria-hidden
                     />
                     {item.label}
                   </Link>
                 );
               })}
             </nav>
+            <p className="mt-auto text-xs text-muted-foreground">
+              <Link href="/privacy" onClick={() => setOpen(false)} className="hover:underline">Privacy</Link> ·{" "}
+              <Link href="/terms" onClick={() => setOpen(false)} className="hover:underline">Terms</Link>
+            </p>
           </SheetContent>
         </Sheet>
       </div>

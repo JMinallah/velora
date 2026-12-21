@@ -1,44 +1,13 @@
 "use client";
 
-import { Home, LineChart, Package2, Users, Settings } from "lucide-react";
+import { Compass, FileText, Home, Settings, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type MouseEvent } from "react";
+import type { MouseEvent } from "react";
 
-export function Sidebar() {
+export function Sidebar({ missionHref = "/onboarding" }: { missionHref?: string }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [timelineHref, setTimelineHref] = useState("/onboarding");
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadMissionHref() {
-      try {
-        const response = await fetch("/api/missions");
-        const data = await response.json().catch(() => ({}));
-
-        if (!response.ok || !data?.success) {
-          return;
-        }
-
-        const latestMissionId = data.data?.[0]?.id;
-        if (!cancelled && latestMissionId) {
-          setTimelineHref(`/mission/${latestMissionId}`);
-        }
-      } catch {
-        if (!cancelled) {
-          setTimelineHref("/onboarding");
-        }
-      }
-    }
-
-    loadMissionHref();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const handleNavClick = (
     event: MouseEvent<HTMLAnchorElement>,
@@ -58,86 +27,62 @@ export function Sidebar() {
     router.push(href);
   };
 
-  const isDashboardActive = pathname === "/";
-  const isTimelineActive = pathname?.startsWith("/mission") ?? false;
-  const isDocumentsActive = pathname?.startsWith("/documents") ?? false;
-  const isSettingsActive = pathname?.startsWith("/settings") ?? false;
+  const navItems = [
+    { href: "/", label: "Dashboard", icon: Home, active: pathname === "/" },
+    {
+      href: missionHref,
+      label: "Active mission",
+      icon: Compass,
+      active: pathname?.startsWith("/mission") ?? false,
+    },
+    {
+      href: "/documents",
+      label: "Documents",
+      icon: FileText,
+      active: pathname?.startsWith("/documents") ?? false,
+    },
+    {
+      href: "/settings",
+      label: "Settings",
+      icon: Settings,
+      active: pathname?.startsWith("/settings") ?? false,
+    },
+  ];
 
   return (
     <div className="sticky top-0 z-30 hidden h-screen bg-sidebar shadow-sm md:block">
       <div className="flex h-full max-h-screen flex-col gap-2">
         <div className="flex h-14 items-center px-4 lg:h-15 lg:px-6">
           <Link href="/" className="flex items-center gap-2 font-semibold">
-            <Package2 className="h-6 w-6 text-primary" />
-            <span className="">Velora</span>
+            <Sparkles className="h-5 w-5 text-primary" aria-hidden />
+            <span>Velora</span>
           </Link>
         </div>
         <div className="flex-1 pt-6">
-          <nav className="grid items-start px-2 text-sm font-medium lg:px-4">
-            <Link
-              href="/"
-              onClick={(event) => handleNavClick(event, "/")}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2 transition-all hover:text-primary ${
-                isDashboardActive
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : "text-sidebar-foreground"
-              }`}
-            >
-              <Home
-                className={`h-4 w-4 ${
-                  isDashboardActive ? "text-primary" : "text-sidebar-foreground"
-                }`}
-              />
-              Dashboard
-            </Link>
-            <Link
-              href={timelineHref}
-              onClick={(event) => handleNavClick(event, timelineHref)}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2 transition-all hover:text-primary ${
-                isTimelineActive
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : "text-sidebar-foreground"
-              }`}
-            >
-              <LineChart
-                className={`h-4 w-4 ${
-                  isTimelineActive ? "text-primary" : "text-sidebar-foreground"
-                }`}
-              />
-              Timeline
-            </Link>
-            <Link
-              href="/documents"
-              onClick={(event) => handleNavClick(event, "/documents")}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2 transition-all hover:text-primary ${
-                isDocumentsActive
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : "text-sidebar-foreground"
-              }`}
-            >
-              <Users
-                className={`h-4 w-4 ${
-                  isDocumentsActive ? "text-primary" : "text-sidebar-foreground"
-                }`}
-              />
-              Documents
-            </Link>
-            <Link
-              href="/settings"
-              onClick={(event) => handleNavClick(event, "/settings")}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2 transition-all hover:text-primary ${
-                isSettingsActive
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : "text-sidebar-foreground"
-              }`}
-            >
-              <Settings
-                className={`h-4 w-4 ${
-                  isSettingsActive ? "text-primary" : "text-sidebar-foreground"
-                }`}
-              />
-              Settings
-            </Link>
+          <nav className="grid items-start px-2 text-sm font-medium lg:px-4" aria-label="Main navigation">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.label}
+                  href={item.href}
+                  onClick={(event) => handleNavClick(event, item.href)}
+                  className={`flex items-center gap-3 rounded-lg px-3 py-2 transition-all hover:text-primary ${
+                    item.active
+                      ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                      : "text-sidebar-foreground"
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 ${
+                      item.active ? "text-primary" : "text-sidebar-foreground"
+                    }`}
+                    aria-hidden
+                  />
+                  {item.label}
+                </Link>
+              );
+            })}
           </nav>
         </div>
         <p className="px-4 pb-4 text-xs text-muted-foreground lg:px-6">

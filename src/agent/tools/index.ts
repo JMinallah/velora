@@ -2,6 +2,7 @@ import { z } from "zod"
 import { zodToJsonSchema } from "zod-to-json-schema"
 import * as missions from "@/domain/missions"
 import * as tasks from "@/domain/tasks"
+import * as documents from "@/domain/documents"
 import * as reminders from "@/domain/reminders"
 import { isoDate } from "@/domain/schemas"
 import { computeRisk } from "@/domain/risk"
@@ -100,6 +101,51 @@ const listTasksTool = defineTool({
         ...(t.phase ? { phase: t.phase } : {}),
         ...(t.dependsOn?.length ? { dependsOn: t.dependsOn } : {}),
       })),
+    }
+  },
+})
+
+const searchDocumentFacts = defineTool({
+  name: "searchDocumentFacts",
+  tier: "read",
+  description:
+    "Search confirmed document facts (passports, visas, offer letters, leases, etc.) uploaded to this mission. Only user-verified details are returned; unverified AI extractions are excluded until the user confirms them.",
+  input: z.object({
+    query: z.string().max(120).optional().describe("Optional keyword to match document name, type, or field label/value"),
+  }),
+  execute: async (userId, missionId, args) => {
+    const docs = await documents.listDocuments(userId, missionId)
+    const needle = args.query?.trim().toLowerCase() ?? ""
+    const verified = docs.filter((d) => d.extraction?.status === "done" && d.extraction.verified)
+    const matches = verified.filter((d) => {
+      if (!needle) return true
+      const ex = d.extraction!
+      const haystack = [
+        d.name,
+        ex.documentType ?? "",
+        ex.title ?? "",
+        ...ex.fields.map((f) => `${f.label} ${f.value}`),
+        ex.issueDate ?? "",
+        ex.expiryDate ?? "",
+      ]
+        .join(" ")
+        .toLowerCase()
+      return haystack.includes(needle)
+    })
+    return {
+      result: {
+        verifiedCount: verified.length,
+        unverifiedCount: docs.filter((d) => d.extraction?.status === "done" && !d.extraction.verified).length,
+        documents: matches.map((d) => ({
+          id: d.id,
+          name: d.name,
+          documentType: d.extraction?.documentType ?? null,
+          title: d.extraction?.title ?? null,
+          issueDate: d.extraction?.issueDate ?? null,
+          expiryDate: d.extraction?.expiryDate ?? null,
+          fields: d.extraction?.fields ?? [],
+        })),
+      },
     }
   },
 })
@@ -305,7 +351,7 @@ const proposeReplan = defineTool({
     })
     return {
       result: { status: "awaiting_user_review", replanId: proposal.id, summary, note: "Nothing has changed yet." },
-      replan: { id: proposal.id, summary },
+      replan: { id: proposal.id, summary, status: "proposed" },
     }
   },
 })
@@ -380,6 +426,7 @@ export const toolRegistry: Record<string, ToolDefinition> = Object.fromEntries(
   [
     getMissionOverview,
     listTasksTool,
+    searchDocumentFacts,
     getUpcomingDeadlines,
     createTask,
     updateTaskTool,
